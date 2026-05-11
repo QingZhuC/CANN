@@ -6,6 +6,7 @@
 #include "tiling/platform/platform_ascendc.h"
 
 #include "../op_kernel/erf_tiling.h"
+#include "../op_kernel/tiling_key_erf.h"
 
 namespace optiling {
     namespace {
@@ -45,6 +46,9 @@ namespace optiling {
             return ge::GRAPH_FAILED;
         }
         uint32_t length_x = static_cast<uint32_t>(length_x64);
+
+        uint32_t DT_X = static_cast<uint32_t>(dtype_x);
+        ASCENDC_TPL_SEL_PARAM(context, DT_X);
 
         ErfTilingData *tiling = context->GetTilingData<ErfTilingData>();
         if (tiling == nullptr) {

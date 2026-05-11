@@ -2,6 +2,7 @@
 #include "kernel_operator.h"
 
 #include "erf_tiling.h"
+#include "tiling_key_erf.h"
 
 using namespace AscendC;
 
@@ -154,11 +155,12 @@ private:
 
 };
 
-extern "C" __global__ __aicore__ void erf(GM_ADDR x, GM_ADDR y, GM_ADDR workspace, GM_ADDR tiling) {
+template <typename DT_X>
+__global__ __aicore__ void erf(GM_ADDR x, GM_ADDR y, GM_ADDR workspace, GM_ADDR tiling) {
     (void)workspace;
     REGISTER_TILING_DEFAULT(ErfTilingData);
     GET_TILING_DATA_WITH_STRUCT(ErfTilingData, tiling_data, tiling);
-    KernelErf<float> op;
+    KernelErf<DT_X> op;
     op.Init(x, y, tiling_data);
     op.Process();
 }
