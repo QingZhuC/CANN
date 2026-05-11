@@ -1,5 +1,6 @@
 // Kernel侧核函数实现
 #include "kernel_operator.h"
+#include "kernel_tiling/kernel_tiling.h"
 
 #include "erf_tiling.h"
 #include "tiling_key_erf.h"
@@ -12,19 +13,18 @@ constexpr uint32_t BUFFER_NUM = 2;
 constexpr float kClampMin = -3.92f;
 constexpr float kClampMax = 3.92f;
 
-constexpr float kP0 = 0.053443748819f;
-constexpr float kP1 = 7.5517016694f;
-constexpr float kP2 = 101.62808918f;
-constexpr float kP3 = 1393.8061484f;
-constexpr float kP4 = 5063.7915060f;
-constexpr float kP5 = 29638.38468f;
+constexpr float kP0 = 29639.384698f;
+constexpr float kP1 = 5063.7915060f;
+constexpr float kP2 = 1393.8061484f;
+constexpr float kP3 = 101.62808918f;
+constexpr float kP4 = 7.5517016694f;
+constexpr float kP5 = 0.053443748819f;
 
-constexpr float kQ0 = 1.0f;
-constexpr float kQ1 = 31.212858877f;
-constexpr float kQ2 = 398.56963806f;
-constexpr float kQ3 = 3023.1248150f;
-constexpr float kQ4 = 13243.365831f;
-constexpr float kQ5 = 26672.24157f;
+constexpr float kQ0 = 26267.224157f;
+constexpr float kQ1 = 13243.365831f;
+constexpr float kQ2 = 3023.1248150f;
+constexpr float kQ3 = 398.56963806f;
+constexpr float kQ4 = 31.212858877f;
 
 __aicore__ inline uint32_t CeilDiv(uint32_t value, uint32_t divisor) {
     return (divisor == 0) ? 0 : ((value + divisor - 1) / divisor);
@@ -113,10 +113,9 @@ private:
         Adds(yLocal, yLocal, static_cast<DT_X>(kP1), count);
         Mul(yLocal, yLocal, squareLocal, count);
         Adds(yLocal, yLocal, static_cast<DT_X>(kP0), count);
+        Mul(yLocal, yLocal, xLocal, count);
 
-        Duplicate(tempLocal, static_cast<DT_X>(kQ5), count);
-        Mul(tempLocal, tempLocal, squareLocal, count);
-        Adds(tempLocal, tempLocal, static_cast<DT_X>(kQ4), count);
+        Adds(tempLocal, squareLocal, static_cast<DT_X>(kQ4), count);
         Mul(tempLocal, tempLocal, squareLocal, count);
         Adds(tempLocal, tempLocal, static_cast<DT_X>(kQ3), count);
         Mul(tempLocal, tempLocal, squareLocal, count);
@@ -126,8 +125,7 @@ private:
         Mul(tempLocal, tempLocal, squareLocal, count);
         Adds(tempLocal, tempLocal, static_cast<DT_X>(kQ0), count);
 
-        Div(squareLocal, yLocal, tempLocal, count);
-        Mul(yLocal, squareLocal, xLocal, count);
+        Div(yLocal, yLocal, tempLocal, count);
 
         outQueueY_.EnQue<DT_X>(yLocal);
         inQueueX_.FreeTensor(xLocal);
@@ -158,6 +156,7 @@ private:
 template <typename DT_X>
 __global__ __aicore__ void erf(GM_ADDR x, GM_ADDR y, GM_ADDR workspace, GM_ADDR tiling) {
     (void)workspace;
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     REGISTER_TILING_DEFAULT(ErfTilingData);
     GET_TILING_DATA_WITH_STRUCT(ErfTilingData, tiling_data, tiling);
     KernelErf<DT_X> op;

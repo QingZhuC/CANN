@@ -32,7 +32,11 @@ namespace optiling {
         platform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ub_size);
 
         const gert::Tensor *tensor_x = context->GetRequiredInputTensor(0);
+        const gert::StorageShape *shape_x = context->GetRequiredInputShape(0);
         if (tensor_x == nullptr) {
+            return ge::GRAPH_FAILED;
+        }
+        if (shape_x == nullptr) {
             return ge::GRAPH_FAILED;
         }
 
@@ -41,11 +45,13 @@ namespace optiling {
         if (dtype_size_x == 0) {
             return ge::GRAPH_FAILED;
         }
+        // ND tensors are flattened to a single element count for the vector unary path.
         uint64_t length_x64 = tensor_x->GetShapeSize();
         if (length_x64 > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max())) {
             return ge::GRAPH_FAILED;
         }
         uint32_t length_x = static_cast<uint32_t>(length_x64);
+        (void)shape_x;
 
         uint32_t DT_X = static_cast<uint32_t>(dtype_x);
         ASCENDC_TPL_SEL_PARAM(context, DT_X);
