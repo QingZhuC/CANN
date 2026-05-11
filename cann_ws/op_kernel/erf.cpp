@@ -2,7 +2,6 @@
 #include "kernel_operator.h"
 
 #include "erf_tiling.h"
-#include "tiling_key_erf.h"
 
 using namespace AscendC;
 
@@ -25,25 +24,45 @@ constexpr float kQ2 = 398.56963806f;
 constexpr float kQ3 = 3023.1248150f;
 constexpr float kQ4 = 13243.365831f;
 constexpr float kQ5 = 26672.24157f;
+
+__aicore__ inline uint32_t CeilDiv(uint32_t value, uint32_t divisor) {
+    return (divisor == 0) ? 0 : ((value + divisor - 1) / divisor);
+}
 }  // namespace
 
 template <class DT_X>
 class KernelErf {
 public:
     __aicore__ inline KernelErf() {}
-    __aicore__ inline void Init(GM_ADDR x, GM_ADDR y, uint32_t totalLength, uint32_t tileLength) {
-        uint32_t blockNum = AscendC::GetBlockNum();
-        uint32_t blockIdx = AscendC::GetBlockIdx();
-        uint32_t baseLength = totalLength / blockNum;
-        uint32_t remainder = totalLength % blockNum;
-
-        blockOffset_ = blockIdx * baseLength + (blockIdx < remainder ? blockIdx : remainder);
-        blockLength_ = baseLength + (blockIdx < remainder ? 1U : 0U);
-        if (blockLength_ == 0) {
+    __aicore__ inline void Init(GM_ADDR x, GM_ADDR y, const ErfTilingData &tilingData) {
+        if (tilingData.total_length == 0 || tilingData.block_length == 0) {
             return;
         }
 
-        tileLength_ = tileLength == 0 ? blockLength_ : (tileLength < blockLength_ ? tileLength : blockLength_);
+        uint32_t blockIdx = AscendC::GetBlockIdx();
+        blockOffset_ = blockIdx * tilingData.block_length;
+        if (blockOffset_ >= tilingData.total_length) {
+            return;
+        }
+
+        uint32_t remaining = tilingData.total_length - blockOffset_;
+        blockLength_ = (remaining < tilingData.block_length) ? remaining : tilingData.block_length;
+        tileLength_ = tilingData.tile_length;
+        if (tileLength_ == 0 || tileLength_ > blockLength_) {
+            tileLength_ = blockLength_;
+        }
+
+        if (blockLength_ == tilingData.block_length && tilingData.tile_num != 0) {
+            loopCount_ = tilingData.tile_num;
+            tailLength_ = tilingData.tail_length;
+        } else {
+            loopCount_ = CeilDiv(blockLength_, tileLength_);
+            tailLength_ = blockLength_ % tileLength_;
+        }
+        if (loopCount_ != 0 && tailLength_ == 0) {
+            tailLength_ = tileLength_;
+        }
+
         xGm_.SetGlobalBuffer((__gm__ DT_X *)x + blockOffset_, blockLength_);
         yGm_.SetGlobalBuffer((__gm__ DT_X *)y + blockOffset_, blockLength_);
 
@@ -57,10 +76,9 @@ public:
             return;
         }
 
-        uint32_t loopCount = (blockLength_ + tileLength_ - 1) / tileLength_;
-        for (uint32_t i = 0; i < loopCount; ++i) {
+        for (uint32_t i = 0; i < loopCount_; ++i) {
             uint32_t offset = i * tileLength_;
-            uint32_t count = ((offset + tileLength_) < blockLength_) ? tileLength_ : (blockLength_ - offset);
+            uint32_t count = (i + 1U == loopCount_) ? tailLength_ : tileLength_;
             CopyIn(offset, count);
             Compute(count);
             CopyOut(offset, count);
@@ -131,13 +149,16 @@ private:
     uint32_t blockOffset_ = 0;
     uint32_t blockLength_ = 0;
     uint32_t tileLength_ = 0;
+    uint32_t loopCount_ = 0;
+    uint32_t tailLength_ = 0;
 
 };
 
 extern "C" __global__ __aicore__ void erf(GM_ADDR x, GM_ADDR y, GM_ADDR workspace, GM_ADDR tiling) {
+    (void)workspace;
     REGISTER_TILING_DEFAULT(ErfTilingData);
     GET_TILING_DATA_WITH_STRUCT(ErfTilingData, tiling_data, tiling);
     KernelErf<float> op;
-    op.Init(x, y, tiling_data.total_length, tiling_data.tile_length);
+    op.Init(x, y, tiling_data);
     op.Process();
 }

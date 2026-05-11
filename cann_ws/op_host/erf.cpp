@@ -1,21 +1,26 @@
 // Host侧Tiling实现
 #include <algorithm>
+#include <limits>
 
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
 
 #include "../op_kernel/erf_tiling.h"
-#include "../op_kernel/tiling_key_erf.h"
 
 namespace optiling {
     namespace {
-        constexpr uint32_t kTileAlign = 32;
+        constexpr uint32_t kTileAlignBytes = 32;
         constexpr uint32_t kBufferNum = 2;
         constexpr uint32_t kTempTensorCount = 2;
         constexpr uint32_t kMaxTileLength = 4096;
+        constexpr uint32_t kMinBlockLength = 1024;
 
         inline uint32_t AlignDown(uint32_t value, uint32_t align) {
             return (align == 0) ? value : (value / align) * align;
+        }
+
+        inline uint32_t CeilDiv(uint32_t value, uint32_t divisor) {
+            return (divisor == 0) ? 0 : ((value + divisor - 1) / divisor);
         }
     }  // namespace
 
@@ -32,10 +37,14 @@ namespace optiling {
 
         ge::DataType dtype_x = tensor_x->GetDataType();
         uint32_t dtype_size_x = static_cast<uint32_t>(ge::GetSizeByDataType(dtype_x));
-        uint32_t length_x = static_cast<uint32_t>(tensor_x->GetShapeSize());
-
-        uint32_t DT_X = static_cast<uint32_t>(dtype_x);
-        ASCENDC_TPL_SEL_PARAM(context, DT_X);
+        if (dtype_size_x == 0) {
+            return ge::GRAPH_FAILED;
+        }
+        uint64_t length_x64 = tensor_x->GetShapeSize();
+        if (length_x64 > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max())) {
+            return ge::GRAPH_FAILED;
+        }
+        uint32_t length_x = static_cast<uint32_t>(length_x64);
 
         ErfTilingData *tiling = context->GetTilingData<ErfTilingData>();
         if (tiling == nullptr) {
@@ -44,20 +53,35 @@ namespace optiling {
 
         constexpr uint32_t total_buffer_count = kBufferNum * 2 + kTempTensorCount;
         uint64_t usable_ub = ub_size * 8 / 10;
-        uint64_t ub_tile = dtype_size_x == 0 ? 0 : usable_ub / (static_cast<uint64_t>(dtype_size_x) * total_buffer_count);
+        uint64_t ub_tile = usable_ub / (static_cast<uint64_t>(dtype_size_x) * total_buffer_count);
+        uint32_t tile_align = std::max(1U, kTileAlignBytes / dtype_size_x);
         uint32_t tile_length = static_cast<uint32_t>(std::min<uint64_t>(ub_tile, kMaxTileLength));
-        tile_length = AlignDown(tile_length, kTileAlign);
+        tile_length = AlignDown(tile_length, tile_align);
         if (tile_length == 0) {
-            tile_length = std::min<uint32_t>(length_x == 0 ? 1U : length_x, kTileAlign);
+            tile_length = (ub_tile == 0) ? tile_align : static_cast<uint32_t>(std::min<uint64_t>(ub_tile, kMaxTileLength));
         }
+
+        uint32_t used_cores = 1;
         if (length_x != 0) {
-            tile_length = std::min(tile_length, length_x);
+            used_cores = std::min(std::max(num_cores_aiv, 1U), CeilDiv(length_x, kMinBlockLength));
+            used_cores = std::max(used_cores, 1U);
         }
+        uint32_t block_length = (length_x == 0) ? 0 : CeilDiv(length_x, used_cores);
+        if (block_length != 0) {
+            tile_length = std::min(tile_length, block_length);
+        } else if (tile_length == 0) {
+            tile_length = 1;
+        }
+
+        uint32_t tile_num = (block_length == 0 || tile_length == 0) ? 0 : CeilDiv(block_length, tile_length);
+        uint32_t tail_length = (block_length == 0 || tile_length == 0) ? 0 : (block_length % tile_length);
 
         tiling->total_length = length_x;
+        tiling->block_length = block_length;
         tiling->tile_length = tile_length;
+        tiling->tile_num = tile_num;
+        tiling->tail_length = tail_length;
 
-        uint32_t used_cores = std::min(num_cores_aiv, length_x == 0 ? 1U : length_x);
         context->SetBlockDim(used_cores == 0 ? 1U : used_cores);
 
         size_t *currentWorkspace = context->GetWorkspaceSizes(1);
