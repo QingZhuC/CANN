@@ -49,8 +49,12 @@ public:
         uint32_t remaining = tilingData.total_length - blockOffset_;
         blockLength_ = (remaining < tilingData.block_length) ? remaining : tilingData.block_length;
         tileLength_ = tilingData.tile_length;
-        if (tileLength_ == 0 || tileLength_ > blockLength_) {
+        if (tileLength_ == 0) {
             tileLength_ = blockLength_;
+        }
+        bufferLength_ = tilingData.aligned_tile_length;
+        if (bufferLength_ == 0 || bufferLength_ < tileLength_) {
+            bufferLength_ = tileLength_;
         }
 
         if (blockLength_ == tilingData.block_length && tilingData.tile_num != 0) {
@@ -67,10 +71,10 @@ public:
         xGm_.SetGlobalBuffer((__gm__ DT_X *)x + blockOffset_, blockLength_);
         yGm_.SetGlobalBuffer((__gm__ DT_X *)y + blockOffset_, blockLength_);
 
-        pipe_.InitBuffer(inQueueX_, BUFFER_NUM, tileLength_ * sizeof(DT_X));
-        pipe_.InitBuffer(outQueueY_, BUFFER_NUM, tileLength_ * sizeof(DT_X));
-        pipe_.InitBuffer(squareBuf_, tileLength_ * sizeof(DT_X));
-        pipe_.InitBuffer(tempBuf_, tileLength_ * sizeof(DT_X));
+        pipe_.InitBuffer(inQueueX_, BUFFER_NUM, bufferLength_ * sizeof(DT_X));
+        pipe_.InitBuffer(outQueueY_, BUFFER_NUM, bufferLength_ * sizeof(DT_X));
+        pipe_.InitBuffer(squareBuf_, bufferLength_ * sizeof(DT_X));
+        pipe_.InitBuffer(tempBuf_, bufferLength_ * sizeof(DT_X));
     }
     __aicore__ inline void Process() {
         if (blockLength_ == 0) {
@@ -97,35 +101,65 @@ private:
         LocalTensor<DT_X> yLocal = outQueueY_.AllocTensor<DT_X>();
         LocalTensor<DT_X> squareLocal = squareBuf_.Get<DT_X>();
         LocalTensor<DT_X> tempLocal = tempBuf_.Get<DT_X>();
+        UnaryRepeatParams unaryParams;
+        BinaryRepeatParams binaryParams;
 
-        Maxs(xLocal, xLocal, static_cast<DT_X>(kClampMin), count);
-        Mins(xLocal, xLocal, static_cast<DT_X>(kClampMax), count);
-        Mul(squareLocal, xLocal, xLocal, count);
+        SetMaskCount();
+        SetVectorMask<half, MaskMode::COUNTER>(0, count);
 
-        Duplicate(yLocal, static_cast<DT_X>(kP5), count);
-        Mul(yLocal, yLocal, squareLocal, count);
-        Adds(yLocal, yLocal, static_cast<DT_X>(kP4), count);
-        Mul(yLocal, yLocal, squareLocal, count);
-        Adds(yLocal, yLocal, static_cast<DT_X>(kP3), count);
-        Mul(yLocal, yLocal, squareLocal, count);
-        Adds(yLocal, yLocal, static_cast<DT_X>(kP2), count);
-        Mul(yLocal, yLocal, squareLocal, count);
-        Adds(yLocal, yLocal, static_cast<DT_X>(kP1), count);
-        Mul(yLocal, yLocal, squareLocal, count);
-        Adds(yLocal, yLocal, static_cast<DT_X>(kP0), count);
-        Mul(yLocal, yLocal, xLocal, count);
+        Maxs<DT_X, false>(xLocal, xLocal, static_cast<DT_X>(kClampMin), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mins<DT_X, false>(xLocal, xLocal, static_cast<DT_X>(kClampMax), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(squareLocal, xLocal, xLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
 
-        Adds(tempLocal, squareLocal, static_cast<DT_X>(kQ4), count);
-        Mul(tempLocal, tempLocal, squareLocal, count);
-        Adds(tempLocal, tempLocal, static_cast<DT_X>(kQ3), count);
-        Mul(tempLocal, tempLocal, squareLocal, count);
-        Adds(tempLocal, tempLocal, static_cast<DT_X>(kQ2), count);
-        Mul(tempLocal, tempLocal, squareLocal, count);
-        Adds(tempLocal, tempLocal, static_cast<DT_X>(kQ1), count);
-        Mul(tempLocal, tempLocal, squareLocal, count);
-        Adds(tempLocal, tempLocal, static_cast<DT_X>(kQ0), count);
+        Muls<DT_X, false>(yLocal, squareLocal, static_cast<DT_X>(kP5), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(yLocal, yLocal, static_cast<DT_X>(kP4), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(yLocal, yLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(yLocal, yLocal, static_cast<DT_X>(kP3), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(yLocal, yLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(yLocal, yLocal, static_cast<DT_X>(kP2), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(yLocal, yLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(yLocal, yLocal, static_cast<DT_X>(kP1), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(yLocal, yLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(yLocal, yLocal, static_cast<DT_X>(kP0), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(yLocal, yLocal, xLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
 
-        Div(yLocal, yLocal, tempLocal, count);
+        Adds<DT_X, false>(tempLocal, squareLocal, static_cast<DT_X>(kQ4), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(tempLocal, tempLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(tempLocal, tempLocal, static_cast<DT_X>(kQ3), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(tempLocal, tempLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(tempLocal, tempLocal, static_cast<DT_X>(kQ2), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(tempLocal, tempLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(tempLocal, tempLocal, static_cast<DT_X>(kQ1), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+        Mul<DT_X, false>(tempLocal, tempLocal, squareLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        Adds<DT_X, false>(tempLocal, tempLocal, static_cast<DT_X>(kQ0), MASK_PLACEHOLDER, 1, unaryParams);
+        PipeBarrier<PIPE_V>();
+
+        Div<DT_X, false>(yLocal, yLocal, tempLocal, MASK_PLACEHOLDER, 1, binaryParams);
+        PipeBarrier<PIPE_V>();
+        SetMaskNorm();
+        ResetMask();
 
         outQueueY_.EnQue<DT_X>(yLocal);
         inQueueX_.FreeTensor(xLocal);
@@ -148,6 +182,7 @@ private:
     uint32_t blockOffset_ = 0;
     uint32_t blockLength_ = 0;
     uint32_t tileLength_ = 0;
+    uint32_t bufferLength_ = 0;
     uint32_t loopCount_ = 0;
     uint32_t tailLength_ = 0;
 

@@ -20,6 +20,10 @@ namespace optiling {
             return (align == 0) ? value : (value / align) * align;
         }
 
+        inline uint32_t AlignUp(uint32_t value, uint32_t align) {
+            return (align == 0) ? value : ((value + align - 1) / align) * align;
+        }
+
         inline uint32_t CeilDiv(uint32_t value, uint32_t divisor) {
             return (divisor == 0) ? 0 : ((value + divisor - 1) / divisor);
         }
@@ -65,10 +69,10 @@ namespace optiling {
         uint64_t usable_ub = ub_size * 8 / 10;
         uint64_t ub_tile = usable_ub / (static_cast<uint64_t>(dtype_size_x) * total_buffer_count);
         uint32_t tile_align = std::max(1U, kTileAlignBytes / dtype_size_x);
-        uint32_t tile_length = static_cast<uint32_t>(std::min<uint64_t>(ub_tile, kMaxTileLength));
-        tile_length = AlignDown(tile_length, tile_align);
-        if (tile_length == 0) {
-            tile_length = (ub_tile == 0) ? tile_align : static_cast<uint32_t>(std::min<uint64_t>(ub_tile, kMaxTileLength));
+        uint32_t max_tile_length = static_cast<uint32_t>(std::min<uint64_t>(ub_tile, kMaxTileLength));
+        uint32_t aligned_capacity = AlignDown(max_tile_length, tile_align);
+        if (aligned_capacity == 0) {
+            aligned_capacity = (max_tile_length == 0) ? tile_align : AlignUp(max_tile_length, tile_align);
         }
 
         uint32_t used_cores = 1;
@@ -77,11 +81,11 @@ namespace optiling {
             used_cores = std::max(used_cores, 1U);
         }
         uint32_t block_length = (length_x == 0) ? 0 : CeilDiv(length_x, used_cores);
-        if (block_length != 0) {
-            tile_length = std::min(tile_length, block_length);
-        } else if (tile_length == 0) {
-            tile_length = 1;
-        }
+        uint32_t tile_length = (block_length == 0) ? 1U : std::min(aligned_capacity, block_length);
+        uint32_t aligned_tile_length = AlignUp(tile_length, tile_align);
+        aligned_tile_length = std::max(aligned_tile_length, tile_align);
+        aligned_tile_length = std::min(aligned_tile_length, aligned_capacity == 0 ? aligned_tile_length : aligned_capacity);
+        aligned_tile_length = std::max(aligned_tile_length, tile_length);
 
         uint32_t tile_num = (block_length == 0 || tile_length == 0) ? 0 : CeilDiv(block_length, tile_length);
         uint32_t tail_length = (block_length == 0 || tile_length == 0) ? 0 : (block_length % tile_length);
@@ -89,6 +93,7 @@ namespace optiling {
         tiling->total_length = length_x;
         tiling->block_length = block_length;
         tiling->tile_length = tile_length;
+        tiling->aligned_tile_length = aligned_tile_length;
         tiling->tile_num = tile_num;
         tiling->tail_length = tail_length;
 
