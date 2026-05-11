@@ -1,0 +1,10 @@
+#!/bin/bash
+
+if [[ ! -d "/workspaces/code/cann_ws" ]]; then
+    echo "> ERROR: Workspace not found: /workspaces/code/cann_ws"
+    exit 1
+fi
+
+cd "/workspaces/code/cann_ws" || exit 1
+
+cmake -B build && make -C build 

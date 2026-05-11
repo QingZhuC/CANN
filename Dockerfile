@@ -186,3 +186,7 @@ ENTRYPOINT ["/bin/bash", "-c", "\
     source /usr/local/Ascend/cann-9.0.0/share/info/ascendnpu-ir/bin/set_env.sh && \
     source /usr/local/Ascend/nnal/atb/set_env.sh && \
     exec \"$@\"", "--"]
+
+RUN  echo 'export PATH="/workspaces/code/.script:${PATH}"' >> ~/.bashrc
+
+ENV PATH="/workspaces/code/.script:${PATH}"
